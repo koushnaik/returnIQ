@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { productAPI, registrationAPI } from '../services/api';
+import { productAPI, registrationAPI, sellerAPI } from '../services/api';
 import { 
   ShieldCheck, 
   Package, 
@@ -12,19 +12,55 @@ import {
   Building2, 
   Sparkles,
   ArrowRight,
-  Info
+  Info,
+  ShoppingCart,
+  Store,
+  DollarSign,
+  Receipt,
+  Globe,
+  Mail,
+  Phone,
+  MapPin
 } from 'lucide-react';
 
 export const RegisterProduct = () => {
   const [products, setProducts] = useState([]);
+  const [sellers, setSellers] = useState([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
   
-  // Form State
+  // Registration Type
+  const [registrationMode, setRegistrationMode] = useState('catalogue'); // 'catalogue' | 'custom'
+
+  // Step 1: Product Selection or Custom Entry
   const [selectedProductId, setSelectedProductId] = useState('');
+  const [customBrandName, setCustomBrandName] = useState('');
+  const [customModelName, setCustomModelName] = useState('');
+  const [customCategory, setCustomCategory] = useState('Electronics');
+  const [customWarrantyMonths, setCustomWarrantyMonths] = useState(12);
+
+  // Step 2: Serial & Purchase Information
   const [serialNumber, setSerialNumber] = useState('');
   const [orderId, setOrderId] = useState('');
+  const [invoiceNumber, setInvoiceNumber] = useState('');
+  const [purchasePlatform, setPurchasePlatform] = useState('Amazon');
+  const [otherPlatform, setOtherPlatform] = useState('');
+  const [purchasePrice, setPurchasePrice] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState('Credit / Debit Card');
   const [purchaseDate, setPurchaseDate] = useState('');
   const [deliveryDate, setDeliveryDate] = useState('');
+
+  // Step 3: Seller Information
+  const [selectedSellerId, setSelectedSellerId] = useState('');
+  const [isNewSeller, setIsNewSeller] = useState(false);
+  const [sellerName, setSellerName] = useState('');
+  const [sellerType, setSellerType] = useState('online_marketplace');
+  const [sellerEmail, setSellerEmail] = useState('');
+  const [sellerPhone, setSellerPhone] = useState('');
+  const [sellerAddress, setSellerAddress] = useState('');
+  const [sellerGstin, setSellerGstin] = useState('');
+  const [sellerWebsite, setSellerWebsite] = useState('');
+
+  // Step 4: Invoice Upload
   const [invoiceFile, setInvoiceFile] = useState(null);
   const [invoicePreview, setInvoicePreview] = useState(null);
 
@@ -36,16 +72,24 @@ export const RegisterProduct = () => {
   const navigate = useNavigate();
 
   useEffect(() => {
-    productAPI.getProducts()
-      .then((res) => {
-        if (res.success) {
-          setProducts(res.data || []);
-          if (res.data?.length > 0) {
-            setSelectedProductId(res.data[0].id.toString());
+    Promise.all([
+      productAPI.getProducts(),
+      sellerAPI.getSellers().catch(() => ({ success: true, data: [] }))
+    ])
+      .then(([prodRes, sellerRes]) => {
+        if (prodRes.success) {
+          // Exclude the generic placeholder from direct catalogue dropdown
+          const validProds = (prodRes.data || []).filter(p => p.model_number !== 'CUSTOM-MODEL');
+          setProducts(validProds);
+          if (validProds.length > 0) {
+            setSelectedProductId(validProds[0].id.toString());
           }
         }
+        if (sellerRes.success) {
+          setSellers(sellerRes.data || []);
+        }
       })
-      .catch((err) => setError('Failed to load product catalogue. ' + err.message))
+      .catch((err) => setError('Failed to load catalogue. ' + err.message))
       .finally(() => setLoadingProducts(false));
   }, []);
 
@@ -53,12 +97,16 @@ export const RegisterProduct = () => {
 
   // Dynamic Warranty Term Calculator Preview
   const calculateEstimatedExpiry = () => {
-    if (!purchaseDate || !selectedProduct) return null;
+    if (!purchaseDate) return null;
     const pDate = new Date(purchaseDate);
     if (isNaN(pDate.getTime())) return null;
 
+    const months = registrationMode === 'catalogue' 
+      ? Number(selectedProduct?.default_warranty_months || 12)
+      : Number(customWarrantyMonths || 12);
+
     const expiryDate = new Date(pDate);
-    expiryDate.setMonth(expiryDate.getMonth() + Number(selectedProduct.default_warranty_months));
+    expiryDate.setMonth(expiryDate.getMonth() + months);
     return expiryDate.toLocaleDateString();
   };
 
@@ -79,12 +127,41 @@ export const RegisterProduct = () => {
     }
   };
 
+  const handleSellerSelect = (id) => {
+    setSelectedSellerId(id);
+    if (id === 'custom' || id === 'other') {
+      setIsNewSeller(true);
+      setSellerName('');
+      setSellerEmail('');
+      setSellerPhone('');
+      setSellerAddress('');
+      setSellerGstin('');
+      setSellerWebsite('');
+    } else {
+      setIsNewSeller(false);
+      const match = sellers.find(s => s.id.toString() === id);
+      if (match) {
+        setSellerName(match.seller_name);
+        setSellerEmail(match.business_email || '');
+        setSellerPhone(match.contact_number || '');
+        setSellerAddress(match.business_address || '');
+        setSellerGstin(match.gstin || '');
+        setSellerWebsite(match.website_url || '');
+      }
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
 
-    if (!selectedProductId) {
-      setError('Please select a product from the catalogue.');
+    if (registrationMode === 'catalogue' && !selectedProductId) {
+      setError('Please select a product from the catalogue or switch to unlisted product mode.');
+      return;
+    }
+
+    if (registrationMode === 'custom' && (!customBrandName.trim() || !customModelName.trim())) {
+      setError('Brand name and model name are required for unlisted product registration.');
       return;
     }
 
@@ -104,27 +181,61 @@ export const RegisterProduct = () => {
     }
 
     if (!invoiceFile) {
-      setError('Please attach your purchase invoice (PDF, JPEG, PNG).');
+      setError('A purchase invoice document (PDF or Image) is required for warranty verification.');
       return;
     }
 
-    try {
-      setSubmitting(true);
+    setSubmitting(true);
 
+    try {
       const formData = new FormData();
-      formData.append('product_id', selectedProductId);
-      formData.append('serial_number', serialNumber.trim());
+      formData.append('serial_number', serialNumber.trim().toUpperCase());
       formData.append('order_id', orderId.trim());
       formData.append('purchase_date', purchaseDate);
       if (deliveryDate) formData.append('delivery_date', deliveryDate);
+      
+      // Enhanced purchase details
+      const actualPlatform = purchasePlatform === 'Other' ? (otherPlatform.trim() || 'Other') : purchasePlatform;
+      formData.append('purchase_platform', actualPlatform);
+      if (invoiceNumber.trim()) formData.append('invoice_number', invoiceNumber.trim());
+      if (purchasePrice) formData.append('purchase_price', purchasePrice);
+      if (paymentMethod) formData.append('payment_method', paymentMethod);
+
+      // Registration Mode & Custom Product Info
+      if (registrationMode === 'custom') {
+        formData.append('is_custom_product', 'true');
+        formData.append('custom_brand_name', customBrandName.trim());
+        formData.append('custom_model_name', customModelName.trim());
+        formData.append('custom_category', customCategory);
+        formData.append('custom_warranty_months', customWarrantyMonths.toString());
+      } else {
+        formData.append('product_id', selectedProductId);
+        formData.append('is_custom_product', 'false');
+      }
+
+      // Seller Information
+      if (selectedSellerId && selectedSellerId !== 'custom' && selectedSellerId !== 'other') {
+        formData.append('seller_id', selectedSellerId);
+      } else if (sellerName.trim()) {
+        formData.append('seller_name', sellerName.trim());
+        formData.append('seller_type', sellerType);
+        if (sellerEmail.trim()) formData.append('seller_email', sellerEmail.trim());
+        if (sellerPhone.trim()) formData.append('seller_phone', sellerPhone.trim());
+        if (sellerAddress.trim()) formData.append('seller_address', sellerAddress.trim());
+        if (sellerGstin.trim()) formData.append('seller_gstin', sellerGstin.trim());
+        if (sellerWebsite.trim()) formData.append('seller_website', sellerWebsite.trim());
+      }
+
       formData.append('invoice', invoiceFile);
 
       const res = await registrationAPI.registerProduct(formData);
       if (res.success) {
         setSuccessData(res.data);
+      } else {
+        setError(res.message || 'Registration failed.');
       }
     } catch (err) {
-      setError(err.message || 'Failed to complete registration.');
+      setError(err.message || 'Error occurred while registering your product.');
     } finally {
       setSubmitting(false);
     }
@@ -151,9 +262,25 @@ export const RegisterProduct = () => {
               <span className="font-semibold text-slate-900">{successData.product_name}</span>
             </div>
             <div className="flex justify-between">
+              <span className="text-slate-500">Brand / Manufacturer:</span>
+              <span className="font-semibold text-slate-800">{successData.company_name}</span>
+            </div>
+            <div className="flex justify-between">
               <span className="text-slate-500">Serial Number:</span>
               <span className="font-mono text-indigo-600 font-semibold">{successData.serial_number}</span>
             </div>
+            {successData.purchase_platform && (
+              <div className="flex justify-between">
+                <span className="text-slate-500">Purchased From:</span>
+                <span className="text-slate-800 font-medium">{successData.purchase_platform}</span>
+              </div>
+            )}
+            {successData.seller_name && (
+              <div className="flex justify-between">
+                <span className="text-slate-500">Seller:</span>
+                <span className="text-slate-800">{successData.seller_name}</span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span className="text-slate-500">Warranty Expiration:</span>
               <span className="font-semibold text-emerald-600">
@@ -178,6 +305,9 @@ export const RegisterProduct = () => {
                 setSuccessData(null);
                 setSerialNumber('');
                 setOrderId('');
+                setInvoiceNumber('');
+                setPurchasePrice('');
+                setSellerName('');
                 setInvoiceFile(null);
                 setInvoicePreview(null);
               }}
@@ -197,10 +327,10 @@ export const RegisterProduct = () => {
         {/* Header */}
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
-            <ShieldCheck className="w-6 h-6 text-indigo-600" /> Register Product & Warranty
+            <ShieldCheck className="w-6 h-6 text-indigo-600" /> Universal Product & Warranty Registration
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Secure your manufacturer warranty by recording your device serial number and Cloudinary invoice proof.
+            Register products purchased from Amazon, Flipkart, Croma, Reliance Digital, official brand stores, or any offline retailer.
           </p>
         </div>
 
@@ -214,63 +344,188 @@ export const RegisterProduct = () => {
         <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Main Form Fields */}
           <div className="lg:col-span-2 space-y-6">
-            {/* Step 1: Catalogue Product Selector */}
+            
+            {/* Step 1: Mode Switch & Product Details */}
             <div className="p-6 rounded-2xl bg-white border border-slate-200/90 shadow-xs space-y-4">
-              <div className="flex items-center gap-2 text-indigo-600 text-xs font-bold uppercase tracking-wider">
-                <span>Step 1</span> • Select Product Model
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-indigo-600 text-xs font-bold uppercase tracking-wider">
+                  <span>Step 1</span> • Product Information
+                </div>
+                <div className="flex rounded-lg bg-slate-100 p-1 border border-slate-200 text-[11px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setRegistrationMode('catalogue')}
+                    className={`px-2.5 py-1 rounded-md transition-colors ${
+                      registrationMode === 'catalogue' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Verified Catalogue
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRegistrationMode('custom')}
+                    className={`px-2.5 py-1 rounded-md transition-colors ${
+                      registrationMode === 'custom' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Unlisted / Custom Item
+                  </button>
+                </div>
               </div>
 
-              {loadingProducts ? (
-                <div className="py-4 text-xs text-slate-500 text-center">Loading catalogue...</div>
-              ) : (
-                <div className="space-y-3">
-                  <label className="block text-xs font-medium text-slate-700">Catalogue Item</label>
-                  <select
-                    value={selectedProductId}
-                    onChange={(e) => setSelectedProductId(e.target.value)}
-                    required
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
-                  >
-                    {products.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.company_name} — {p.model_name} ({p.model_number})
-                      </option>
-                    ))}
-                  </select>
+              {registrationMode === 'catalogue' ? (
+                loadingProducts ? (
+                  <div className="py-4 text-xs text-slate-500 text-center">Loading catalogue...</div>
+                ) : (
+                  <div className="space-y-3">
+                    <label className="block text-xs font-medium text-slate-700">Select Verified Product Model</label>
+                    <select
+                      value={selectedProductId}
+                      onChange={(e) => setSelectedProductId(e.target.value)}
+                      required
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                    >
+                      {products.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.company_name} — {p.model_name} ({p.model_number})
+                        </option>
+                      ))}
+                    </select>
 
-                  {selectedProduct && (
-                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-xl bg-white border border-slate-200 overflow-hidden flex-shrink-0">
-                        {selectedProduct.image_url ? (
-                          <img src={selectedProduct.image_url} alt={selectedProduct.model_name} className="w-full h-full object-cover" />
-                        ) : (
-                          <Package className="w-6 h-6 text-slate-400 m-3" />
-                        )}
+                    {selectedProduct && (
+                      <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-3">
+                        <div className="w-12 h-12 rounded-xl bg-white border border-slate-200 overflow-hidden flex-shrink-0">
+                          {selectedProduct.image_url ? (
+                            <img src={selectedProduct.image_url} alt={selectedProduct.model_name} className="w-full h-full object-cover" />
+                          ) : (
+                            <Package className="w-6 h-6 text-slate-400 m-3" />
+                          )}
+                        </div>
+                        <div className="text-xs">
+                          <span className="font-semibold text-slate-900 block">{selectedProduct.model_name}</span>
+                          <span className="text-slate-500 block mt-0.5">{selectedProduct.category} • Model: {selectedProduct.model_number}</span>
+                          <span className="text-emerald-600 font-medium block mt-0.5">
+                            {selectedProduct.default_warranty_months} Months Factory Warranty Included
+                          </span>
+                        </div>
                       </div>
-                      <div className="text-xs">
-                        <span className="font-semibold text-slate-900 block">{selectedProduct.model_name}</span>
-                        <span className="text-slate-500 block mt-0.5">{selectedProduct.category}</span>
-                        <span className="text-emerald-600 font-medium block mt-0.5">
-                          {selectedProduct.default_warranty_months} Months Factory Warranty
-                        </span>
-                      </div>
+                    )}
+                  </div>
+                )
+              ) : (
+                /* Custom / Unlisted Product Fields */
+                <div className="space-y-4">
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] leading-relaxed flex items-start gap-2">
+                    <Info className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
+                    <span>
+                      Products outside our partner catalogue can be registered for personal warranty ledger tracking and will be submitted for administrative verification.
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-medium text-slate-700">
+                        Brand / Manufacturer Name <span className="text-indigo-600">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={customBrandName}
+                        onChange={(e) => setCustomBrandName(e.target.value)}
+                        placeholder="e.g. Sony, LG, OnePlus, Bose, Anker"
+                        required
+                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                      />
                     </div>
-                  )}
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-medium text-slate-700">
+                        Product Model & Name <span className="text-indigo-600">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={customModelName}
+                        onChange={(e) => setCustomModelName(e.target.value)}
+                        placeholder="e.g. WH-1000XM5 Wireless Headphones"
+                        required
+                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-medium text-slate-700">Product Category</label>
+                      <select
+                        value={customCategory}
+                        onChange={(e) => setCustomCategory(e.target.value)}
+                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                      >
+                        <option value="Electronics">Electronics & Computers</option>
+                        <option value="Smartphones & Tablets">Smartphones & Tablets</option>
+                        <option value="Home Appliances">Home & Kitchen Appliances</option>
+                        <option value="Audio & Entertainment">Audio & Entertainment</option>
+                        <option value="Wearables & Watches">Wearables & Smartwatches</option>
+                        <option value="General / Other">Other Consumer Goods</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-medium text-slate-700">Warranty Term (Months)</label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="120"
+                        value={customWarrantyMonths}
+                        onChange={(e) => setCustomWarrantyMonths(e.target.value)}
+                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                      />
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
 
-            {/* Step 2: Identification & Dates */}
+            {/* Step 2: Purchase Source & Transaction Details */}
             <div className="p-6 rounded-2xl bg-white border border-slate-200/90 shadow-xs space-y-4">
               <div className="flex items-center gap-2 text-indigo-600 text-xs font-bold uppercase tracking-wider">
-                <span>Step 2</span> • Serial & Order Proof
+                <span>Step 2</span> • Purchase Source & Order Details
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {/* Platform / Website */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-slate-700 flex items-center gap-1">
+                    <ShoppingCart className="w-3.5 h-3.5 text-slate-400" /> Purchase Platform / Channel
+                  </label>
+                  <select
+                    value={purchasePlatform}
+                    onChange={(e) => setPurchasePlatform(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                  >
+                    <option value="Amazon">Amazon India</option>
+                    <option value="Flipkart">Flipkart</option>
+                    <option value="Croma">Croma (Online / Retail Store)</option>
+                    <option value="Reliance Digital">Reliance Digital</option>
+                    <option value="Official Brand Website">Official Manufacturer Website</option>
+                    <option value="Offline Retail Store">Offline Retail / Electronic Store</option>
+                    <option value="Other">Other Website or Shopping Outlet</option>
+                  </select>
+                </div>
+
+                {/* If Other Platform */}
+                {purchasePlatform === 'Other' && (
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-slate-700">Enter Website / Store Name</label>
+                    <input
+                      type="text"
+                      value={otherPlatform}
+                      onChange={(e) => setOtherPlatform(e.target.value)}
+                      placeholder="e.g. Vijay Sales, Tata CLiQ, Local Retailer"
+                      required
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                    />
+                  </div>
+                )}
+
                 {/* Serial Number */}
                 <div className="space-y-1.5">
                   <label className="block text-xs font-medium text-slate-700">
-                    Device Serial Number <span className="text-indigo-600">*</span>
+                    Product Serial Number <span className="text-indigo-600">*</span>
                   </label>
                   <input
                     type="text"
@@ -280,23 +535,69 @@ export const RegisterProduct = () => {
                     required
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
                   />
-                  <span className="text-[10px] text-slate-500 block">Unique identifier printed on box or device</span>
+                  <span className="text-[10px] text-slate-500 block">Printed on device label or retail packaging</span>
                 </div>
 
                 {/* Order ID */}
                 <div className="space-y-1.5">
                   <label className="block text-xs font-medium text-slate-700">
-                    Retailer Order / Invoice ID <span className="text-indigo-600">*</span>
+                    Order / Reference ID <span className="text-indigo-600">*</span>
                   </label>
                   <input
                     type="text"
                     value={orderId}
                     onChange={(e) => setOrderId(e.target.value)}
-                    placeholder="e.g. ORD-2026-8812"
+                    placeholder="e.g. 402-9812456-1123491"
                     required
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
                   />
-                  <span className="text-[10px] text-slate-500 block">From your retailer or e-commerce receipt</span>
+                  <span className="text-[10px] text-slate-500 block">From order confirmation or receipt</span>
+                </div>
+
+                {/* Invoice Number */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-slate-700 flex items-center gap-1">
+                    <Receipt className="w-3.5 h-3.5 text-slate-400" /> Invoice Number (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={invoiceNumber}
+                    onChange={(e) => setInvoiceNumber(e.target.value)}
+                    placeholder="e.g. INV-2026-90214"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                  />
+                </div>
+
+                {/* Purchase Price */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-slate-700 flex items-center gap-1">
+                    <DollarSign className="w-3.5 h-3.5 text-slate-400" /> Purchase Price (INR, Optional)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={purchasePrice}
+                    onChange={(e) => setPurchasePrice(e.target.value)}
+                    placeholder="e.g. 89999.00"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                  />
+                </div>
+
+                {/* Payment Method */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-slate-700">Payment Mode (Optional)</label>
+                  <select
+                    value={paymentMethod}
+                    onChange={(e) => setPaymentMethod(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                  >
+                    <option value="Credit / Debit Card">Credit / Debit Card</option>
+                    <option value="UPI / QR Payment">UPI / Net Banking</option>
+                    <option value="Cash on Delivery">Cash on Delivery (COD)</option>
+                    <option value="Store Credit / Gift Card">Store Credit / Gift Card</option>
+                    <option value="EMI / Financing">Consumer Loan / No-cost EMI</option>
+                    <option value="Other">Other</option>
+                  </select>
                 </div>
 
                 {/* Purchase Date */}
@@ -326,10 +627,124 @@ export const RegisterProduct = () => {
               </div>
             </div>
 
-            {/* Step 3: Cloudinary Invoice Upload */}
+            {/* Step 3: Seller Information */}
+            <div className="p-6 rounded-2xl bg-white border border-slate-200/90 shadow-xs space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-indigo-600 text-xs font-bold uppercase tracking-wider">
+                  <span>Step 3</span> • Retailer / Seller Information
+                </div>
+                <span className="text-[11px] text-slate-500">Optional details from invoice</span>
+              </div>
+
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-slate-700">Select or Record Seller</label>
+                  <select
+                    value={selectedSellerId}
+                    onChange={(e) => handleSellerSelect(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                  >
+                    <option value="">-- Choose verified seller or enter manually --</option>
+                    {sellers.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.seller_name} ({s.platform_name || s.seller_type})
+                      </option>
+                    ))}
+                    <option value="custom">+ Enter New / Other Seller Details</option>
+                  </select>
+                </div>
+
+                {/* Seller Detail Inputs (if custom or selected) */}
+                {(isNewSeller || selectedSellerId) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-xl bg-slate-50/70 border border-slate-200 text-xs">
+                    <div className="space-y-1.5 sm:col-span-2">
+                      <label className="block font-medium text-slate-700">Seller / Business Name</label>
+                      <input
+                        type="text"
+                        value={sellerName}
+                        onChange={(e) => setSellerName(e.target.value)}
+                        placeholder="e.g. Appario Retail, Electronics Hub, or Local Store Name"
+                        disabled={!isNewSeller && selectedSellerId}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 disabled:bg-slate-100"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block font-medium text-slate-700 flex items-center gap-1">
+                        <Mail className="w-3 h-3 text-slate-400" /> Business Email
+                      </label>
+                      <input
+                        type="email"
+                        value={sellerEmail}
+                        onChange={(e) => setSellerEmail(e.target.value)}
+                        placeholder="seller@domain.com"
+                        disabled={!isNewSeller && selectedSellerId}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 disabled:bg-slate-100"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block font-medium text-slate-700 flex items-center gap-1">
+                        <Phone className="w-3 h-3 text-slate-400" /> Contact Phone
+                      </label>
+                      <input
+                        type="text"
+                        value={sellerPhone}
+                        onChange={(e) => setSellerPhone(e.target.value)}
+                        placeholder="+91 ..."
+                        disabled={!isNewSeller && selectedSellerId}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 disabled:bg-slate-100"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block font-medium text-slate-700">GSTIN / Tax ID</label>
+                      <input
+                        type="text"
+                        value={sellerGstin}
+                        onChange={(e) => setSellerGstin(e.target.value)}
+                        placeholder="e.g. 29AABCA1234D1Z5"
+                        disabled={!isNewSeller && selectedSellerId}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-900 disabled:bg-slate-100"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block font-medium text-slate-700 flex items-center gap-1">
+                        <Globe className="w-3 h-3 text-slate-400" /> Seller Website / URL
+                      </label>
+                      <input
+                        type="url"
+                        value={sellerWebsite}
+                        onChange={(e) => setSellerWebsite(e.target.value)}
+                        placeholder="https://..."
+                        disabled={!isNewSeller && selectedSellerId}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 disabled:bg-slate-100"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5 sm:col-span-2">
+                      <label className="block font-medium text-slate-700 flex items-center gap-1">
+                        <MapPin className="w-3 h-3 text-slate-400" /> Business Address
+                      </label>
+                      <input
+                        type="text"
+                        value={sellerAddress}
+                        onChange={(e) => setSellerAddress(e.target.value)}
+                        placeholder="Store or warehouse address from invoice"
+                        disabled={!isNewSeller && selectedSellerId}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 disabled:bg-slate-100"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Step 4: Purchase Invoice Upload (Cloudinary) */}
             <div className="p-6 rounded-2xl bg-white border border-slate-200/90 shadow-xs space-y-4">
               <div className="flex items-center gap-2 text-indigo-600 text-xs font-bold uppercase tracking-wider">
-                <span>Step 3</span> • Upload Purchase Invoice (Cloudinary)
+                <span>Step 4</span> • Upload Purchase Invoice (Cloudinary)
               </div>
 
               <div className="space-y-2">
@@ -377,13 +792,23 @@ export const RegisterProduct = () => {
 
               <div className="space-y-3 text-xs">
                 <div className="flex justify-between py-1.5 border-b border-slate-100">
-                  <span className="text-slate-500">Brand:</span>
-                  <span className="text-slate-900 font-medium">{selectedProduct?.company_name || '—'}</span>
+                  <span className="text-slate-500">Channel:</span>
+                  <span className="text-slate-900 font-medium">{purchasePlatform}</span>
+                </div>
+                <div className="flex justify-between py-1.5 border-b border-slate-100">
+                  <span className="text-slate-500">Brand / Manufacturer:</span>
+                  <span className="text-slate-900 font-medium">
+                    {registrationMode === 'catalogue' 
+                      ? (selectedProduct?.company_name || '—') 
+                      : (customBrandName || 'Unlisted Brand')}
+                  </span>
                 </div>
                 <div className="flex justify-between py-1.5 border-b border-slate-100">
                   <span className="text-slate-500">Warranty Term:</span>
                   <span className="text-emerald-600 font-semibold">
-                    {selectedProduct ? `${selectedProduct.default_warranty_months} Months` : '—'}
+                    {registrationMode === 'catalogue'
+                      ? `${selectedProduct?.default_warranty_months || 12} Months`
+                      : `${customWarrantyMonths || 12} Months`}
                   </span>
                 </div>
                 <div className="flex justify-between py-1.5 border-b border-slate-100">
@@ -394,14 +819,14 @@ export const RegisterProduct = () => {
                 </div>
                 <div className="flex justify-between py-1.5 border-b border-slate-100">
                   <span className="text-slate-500">Initial State:</span>
-                  <span className="text-slate-700 font-medium">Pending Verification</span>
+                  <span className="text-indigo-600 font-medium">Pending Verification</span>
                 </div>
               </div>
 
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-500 leading-relaxed flex items-start gap-2">
                 <Info className="w-4 h-4 text-indigo-600 flex-shrink-0 mt-0.5" />
                 <span>
-                  Warranty eligibility is algorithmically calculated from the purchase date and catalog terms, then confirmed by company staff.
+                  ReturnIQ records and timestamps the warranty ledger with your uploaded proof. Participating brand staff verify claims directly, while unlisted items are tracked for personal warranty assistance.
                 </span>
               </div>
 

@@ -112,6 +112,14 @@ export const registrationAPI = {
     }),
 };
 
+export const sellerAPI = {
+  getSellers: (params = {}) => {
+    const query = new URLSearchParams(params).toString();
+    return request(`/sellers${query ? `?${query}` : ''}`);
+  },
+  getSellerById: (id) => request(`/sellers/${id}`),
+};
+
 export const claimAPI = {
   getEligibleRegistrations: () => request('/warranty-claims/eligible-registrations'),
 

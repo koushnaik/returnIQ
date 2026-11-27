@@ -14,6 +14,7 @@ export const runMigrations = async () => {
       '002_create_catalogue_and_registrations.sql',
       '003_create_warranty_claims_and_evidence.sql',
       '004_create_returns_and_escalations.sql',
+      '005_universal_registration_and_sellers.sql',
     ];
 
     for (const file of migrationFiles) {

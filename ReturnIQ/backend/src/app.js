@@ -9,6 +9,7 @@ import returnRoutes from './routes/returnRoutes.js';
 import escalationRoutes from './routes/escalationRoutes.js';
 import analyticsRoutes from './routes/analyticsRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
+import sellerRoutes from './routes/sellerRoutes.js';
 
 const app = express();
 
@@ -39,6 +40,7 @@ app.use('/api/returns', returnRoutes);
 app.use('/api/escalations', escalationRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/sellers', sellerRoutes);
 
 // 404 Handler
 app.use((req, res) => {
