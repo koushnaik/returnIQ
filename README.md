@@ -2,6 +2,25 @@
 
 ReturnIQ is a full-stack return management and analytics system built for modern e-commerce and retail workflows. It provides real-time return tracking, verification workflows, and visual analytics.
 
+## Project at a glance
+
+- **Purpose:** Manage product returns and warranty claims through role-based customer, staff and administrator workflows.
+- **Engineering focus:** React frontend, Express API, MySQL relational database, authentication and media uploads.
+- **Project context:** Academic full-stack DBMS project; use demo records rather than real customer information.
+
+### Technical documentation
+
+| Guide | Contents |
+| --- | --- |
+| [Requirements](REQUIREMENTS.md) | Functional requirements and scope |
+| [System architecture](SYSTEM_ARCHITECTURE.md) | Application architecture |
+| [API requirements](API_REQUIREMENTS.md) | API design and requirements |
+| [User workflows](USER_WORKFLOWS.md) | Customer, staff and admin flows |
+| [DBMS demonstration](DBMS_DEMONSTRATION.sql) | SQL demonstration queries |
+| [Progress notes](PROGRESS.md) | Project implementation progress |
+
+[View engineering portfolio](https://koushnaik.github.io/Portfolio/)
+
 ---
 
 ## 🛠️ Technology Stack
